@@ -133,6 +133,16 @@ local CFG_JSON   = game:GetService("HttpService")
 local NO_FILES   = "(no config files)"
 
 local currentTheme = DEFAULT_THEME
+local sectionStates -- forward ref for saveConfig
+
+local DEFAULT_SECTION_STATES = {
+	Themes = true,
+	ConfigManager = true,
+	ExportDelete = true,
+	Import = true,
+	SetConfig = true,
+	SaveConfig = true,
+}
 
 local function loadSavedTheme()
 	local ok, data = pcall(function()
@@ -146,10 +156,25 @@ local function loadSavedTheme()
 	return DEFAULT_THEME
 end
 
+local function loadSectionStates()
+	local ok, data = pcall(function()
+		local raw = readfile(CFG_FILE)
+		local parsed = CFG_JSON:JSONDecode(raw)
+		return parsed and parsed.SectionStates
+	end)
+	if ok and type(data) == "table" then
+		return data
+	end
+	return DEFAULT_SECTION_STATES
+end
+
 local function saveConfig()
 	local ok, err = pcall(function()
 		makefolder(CONFIG_DIR)
-		writefile(CFG_FILE, CFG_JSON:JSONEncode({ Theme = currentTheme }))
+		writefile(CFG_FILE, CFG_JSON:JSONEncode({
+			Theme = currentTheme,
+			SectionStates = sectionStates,
+		}))
 	end)
 	if not ok then
 		print("[RatHubX] config save failed:", err)
@@ -176,6 +201,8 @@ local function hasFiles()
 end
 
 currentTheme = loadSavedTheme()
+sectionStates = loadSectionStates()
+
 for name, t in pairs(themes) do
 	local cfg = {
 		Name        = name,
@@ -244,9 +271,10 @@ local MOBILE = isMobile()
 -- Window
 ----------------------------------------------------------------
 -- PC sizes
-local WIN_SIZE     = MOBILE and UDim2.fromOffset(430, 300) or UDim2.fromOffset(600, 350)
-local WIN_MIN_SIZE = MOBILE and Vector2.new(300, 200)     or Vector2.new(300, 300)
-local WIN_MAX_SIZE = MOBILE and Vector2.new(630, 450)     or Vector2.new(850, 650)
+local WIN_SIZE     = MOBILE and UDim2.fromOffset(450, 300) or UDim2.fromOffset(600, 350)
+local WIN_MIN_SIZE = MOBILE and Vector2.new(300, 300)     or Vector2.new(300, 300)
+local WIN_MAX_SIZE = MOBILE and Vector2.new(850, 560)     or Vector2.new(850, 650)
+local SIDE_BAR_WIDTH = 125 -- same for PC and mobile
 
 -- Open button (shown when the window is closed so it can be re-opened).
 -- PC only: by default it is a mobile-only feature, OnlyMobile = false
@@ -271,6 +299,7 @@ local Window = WindUI:CreateWindow({
 	MaxSize      = WIN_MAX_SIZE,
 	Resizable    = true,
 	AutoScale    = false,
+	SideBarWidth = SIDE_BAR_WIDTH,
 	ToggleKey    = Enum.KeyCode.RightShift,
 	OpenButton   = openButtonConfig,
 })
@@ -372,10 +401,23 @@ local Settings = Window:Tab({ Title = "Settings", Icon = "lucide:settings" })
 ----------------------------------------------------------------
 local ThemesSection = Settings:Section({
 	Title     = "Themes",
-	Opened    = true,
+	Opened    = sectionStates.Themes,
 	Box       = true,
 	BoxBorder = true,
 })
+-- wrap Open/Close to persist state
+local origThemesOpen = ThemesSection.Open
+local origThemesClose = ThemesSection.Close
+ThemesSection.Open = function(self)
+	origThemesOpen(self)
+	sectionStates.Themes = true
+	saveConfig()
+end
+ThemesSection.Close = function(self)
+	origThemesClose(self)
+	sectionStates.Themes = false
+	saveConfig()
+end
 
 ThemesSection:Dropdown({
 	Title  = "Theme",
@@ -393,10 +435,22 @@ ThemesSection:Dropdown({
 ----------------------------------------------------------------
 local ConfigSection = Settings:Section({
 	Title     = "Config Manager",
-	Opened    = true,
+	Opened    = sectionStates.ConfigManager,
 	Box       = true,
 	BoxBorder = true,
 })
+local origConfigOpen = ConfigSection.Open
+local origConfigClose = ConfigSection.Close
+ConfigSection.Open = function(self)
+	origConfigOpen(self)
+	sectionStates.ConfigManager = true
+	saveConfig()
+end
+ConfigSection.Close = function(self)
+	origConfigClose(self)
+	sectionStates.ConfigManager = false
+	saveConfig()
+end
 
 local exportSelected = hasFiles() and listConfigFiles()[1] or NO_FILES
 local setSelected    = exportSelected
@@ -435,10 +489,22 @@ end
 ----------------------------------------------------------------
 local ExportDel = ConfigSection:Section({
 	Title     = "Export / Delete",
-	Opened    = true,
+	Opened    = sectionStates.ExportDelete,
 	Box       = true,
 	BoxBorder = true,
 })
+local origExportOpen = ExportDel.Open
+local origExportClose = ExportDel.Close
+ExportDel.Open = function(self)
+	origExportOpen(self)
+	sectionStates.ExportDelete = true
+	saveConfig()
+end
+ExportDel.Close = function(self)
+	origExportClose(self)
+	sectionStates.ExportDelete = false
+	saveConfig()
+end
 
 exportDd = ExportDel:Dropdown({
 	Title  = "Select File",
@@ -503,10 +569,22 @@ ExportDel:Button({
 ----------------------------------------------------------------
 local Import = ConfigSection:Section({
 	Title     = "Import",
-	Opened    = true,
+	Opened    = sectionStates.Import,
 	Box       = true,
 	BoxBorder = true,
 })
+local origImportOpen = Import.Open
+local origImportClose = Import.Close
+Import.Open = function(self)
+	origImportOpen(self)
+	sectionStates.Import = true
+	saveConfig()
+end
+Import.Close = function(self)
+	origImportClose(self)
+	sectionStates.Import = false
+	saveConfig()
+end
 
 local importJsonText = ""
 local importFileName = ""
@@ -532,7 +610,7 @@ local importNameInput = Import:Input({
 
 Import:Button({
 	Title    = "Import File",
-	Desc     = "Save the pasted JSON into a new config file",
+	Desc     = "You can provide your data as JSON.",
 	Callback = function()
 		local name = importFileName:match("^[%w%_%-]+$")
 		if not name then
@@ -567,10 +645,22 @@ Import:Button({
 ----------------------------------------------------------------
 local SetCfg = ConfigSection:Section({
 	Title     = "Set Config",
-	Opened    = true,
+	Opened    = sectionStates.SetConfig,
 	Box       = true,
 	BoxBorder = true,
 })
+local origSetOpen = SetCfg.Open
+local origSetClose = SetCfg.Close
+SetCfg.Open = function(self)
+	origSetOpen(self)
+	sectionStates.SetConfig = true
+	saveConfig()
+end
+SetCfg.Close = function(self)
+	origSetClose(self)
+	sectionStates.SetConfig = false
+	saveConfig()
+end
 
 setDd = SetCfg:Dropdown({
 	Title  = "Select File",
@@ -634,10 +724,22 @@ SetCfg:Button({
 ----------------------------------------------------------------
 local SaveCfg = ConfigSection:Section({
 	Title     = "Save Config",
-	Opened    = true,
+	Opened    = sectionStates.SaveConfig,
 	Box       = true,
 	BoxBorder = true,
 })
+local origSaveOpen = SaveCfg.Open
+local origSaveClose = SaveCfg.Close
+SaveCfg.Open = function(self)
+	origSaveOpen(self)
+	sectionStates.SaveConfig = true
+	saveConfig()
+end
+SaveCfg.Close = function(self)
+	origSaveClose(self)
+	sectionStates.SaveConfig = false
+	saveConfig()
+end
 
 local saveCfgName = ""
 
@@ -684,7 +786,7 @@ SaveCfg:Button({
 })
 
 SaveCfg:Button({
-	Title    = "Edit",
+	Title    = "Edit Config",
 	Desc     = "Load that config's data into the Import box to edit it",
 	Callback = function()
 		local name = saveCfgName:match("^[%w%_%-]+$")
@@ -716,7 +818,7 @@ SaveCfg:Button({
 })
 
 SaveCfg:Button({
-	Title    = "Delete",
+	Title    = "Delete Config",
 	Desc     = "Permanently delete that config file",
 	Callback = function()
 		local name = saveCfgName:match("^[%w%_%-]+$")
@@ -738,4 +840,4 @@ SaveCfg:Button({
 -- Boot
 ----------------------------------------------------------------
 Home:Select()
-saveConfig() -- make sure the config file exists even on first run
+saveConfig()
