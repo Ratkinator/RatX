@@ -13,7 +13,7 @@
 	          - Save Config: name a file, save / edit / delete
 	Theme choice persists between script re-executions.
 	Font: FredokaOne.  Backgrounds: subtle per-theme transparency.
-	Mobile: UI fits the screen and is scaled down a bit for touch.
+	Mobile: dedicated sizes (no AutoScale / no boost).
 ]]
 
 local _version = "1.6.66"
@@ -229,11 +229,7 @@ pcall(function()
 end)
 
 ----------------------------------------------------------------
--- Device detection: on mobile the UI is scaled differently so it fits
--- well on a phone.
--- WindUI's built-in AutoScale fits the window to the viewport
--- (clamped 0.3-1.0); on mobile we turn it off, fit it ourselves
--- and then apply MOBILE_BOOST on top.
+-- Device detection: separate window sizes for PC vs mobile.
 ----------------------------------------------------------------
 local function isMobile()
 	local ok, touchEnabled = pcall(function()
@@ -242,12 +238,16 @@ local function isMobile()
 	return ok and touchEnabled == true
 end
 
-local MOBILE       = isMobile()
-local MOBILE_BOOST = 1.0 -- matched to fit size on touch devices
+local MOBILE = isMobile()
 
 ----------------------------------------------------------------
 -- Window
 ----------------------------------------------------------------
+-- PC sizes
+local WIN_SIZE     = MOBILE and UDim2.fromOffset(430, 300) or UDim2.fromOffset(600, 350)
+local WIN_MIN_SIZE = MOBILE and Vector2.new(300, 200)     or Vector2.new(300, 300)
+local WIN_MAX_SIZE = MOBILE and Vector2.new(630, 450)     or Vector2.new(850, 650)
+
 -- Open button (shown when the window is closed so it can be re-opened).
 -- PC only: by default it is a mobile-only feature, OnlyMobile = false
 -- flips WindUI's IsPC so it shows on PC too.
@@ -266,35 +266,14 @@ local Window = WindUI:CreateWindow({
 	Theme        = currentTheme,
 	Radius       = 14,
 	ElementsRadius = 10,
-	Size         = UDim2.fromOffset(600, 480),
-	MinSize      = Vector2.new(560, 400),
-	MaxSize      = Vector2.new(900, 640),
+	Size         = WIN_SIZE,
+	MinSize      = WIN_MIN_SIZE,
+	MaxSize      = WIN_MAX_SIZE,
 	Resizable    = true,
-	AutoScale    = not MOBILE,
+	AutoScale    = false,
 	ToggleKey    = Enum.KeyCode.RightShift,
 	OpenButton   = openButtonConfig,
 })
-
-if MOBILE then
-	task.spawn(function()
-		local vp = nil
-		for _ = 1, 25 do
-			local cam = workspace.CurrentCamera
-			if cam then
-				local ok, v = pcall(function() return cam.ViewportSize end)
-				if ok and v then
-					vp = v
-					break
-				end
-			end
-			task.wait(0.2)
-		end
-		if not vp then return end
-		-- same fit logic WindUI's AutoScale uses, then apply the boost
-		local fit = math.clamp(math.min(math.min((vp.X - 80) / 600, (vp.Y - 80) / 480), 1), 0.3, 1)
-		Window:SetUIScale(fit * MOBILE_BOOST)
-	end)
-end
 
 VersionTag = Window:Tag({
 	Title  = "v0.0",
