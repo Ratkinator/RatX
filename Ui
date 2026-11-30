@@ -243,7 +243,7 @@ local function isMobile()
 end
 
 local MOBILE       = isMobile()
-local MOBILE_BOOST = 1 -- noticeably smaller on touch devices
+local MOBILE_BOOST = 1.0 -- matched to fit size on touch devices
 
 ----------------------------------------------------------------
 -- Window
