@@ -13,7 +13,7 @@
 	          - Save Config: name a file, save / edit / delete
 	Theme choice persists between script re-executions.
 	Font: FredokaOne.  Backgrounds: subtle per-theme transparency.
-	Mobile: UI renders 20% bigger on touch devices.
+	Mobile: UI fits the screen and is scaled down a bit for touch.
 ]]
 
 local _version = "1.6.66"
@@ -229,10 +229,11 @@ pcall(function()
 end)
 
 ----------------------------------------------------------------
--- Device detection: on mobile the UI is rendered 20% bigger.
+-- Device detection: on mobile the UI is scaled differently so it fits
+-- well on a phone.
 -- WindUI's built-in AutoScale fits the window to the viewport
--- (clamped 0.3–1.0); on mobile we turn it off, fit it ourselves
--- and then add the 20% touch boost on top.
+-- (clamped 0.3-1.0); on mobile we turn it off, fit it ourselves
+-- and then apply MOBILE_BOOST on top.
 ----------------------------------------------------------------
 local function isMobile()
 	local ok, touchEnabled = pcall(function()
@@ -242,7 +243,7 @@ local function isMobile()
 end
 
 local MOBILE       = isMobile()
-local MOBILE_BOOST = 1.1 -- 10% bigger on touch devices
+local MOBILE_BOOST = 0.75 -- noticeably smaller on touch devices
 
 ----------------------------------------------------------------
 -- Window
@@ -289,7 +290,7 @@ if MOBILE then
 			task.wait(0.2)
 		end
 		if not vp then return end
-		-- same fit logic WindUI's AutoScale uses, then +20%
+		-- same fit logic WindUI's AutoScale uses, then apply the boost
 		local fit = math.clamp(math.min(math.min((vp.X - 80) / 600, (vp.Y - 80) / 480), 1), 0.3, 1)
 		Window:SetUIScale(fit * MOBILE_BOOST)
 	end)
