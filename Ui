@@ -12,7 +12,8 @@
 	          - Set Config: pick a file and load it into the hub
 	          - Save Config: name a file, save / edit / delete
 	Theme choice persists between script re-executions.
-	Font: FredokaOne.  Dark topbar + dark section containers.
+	Font: FredokaOne.  Backgrounds: subtle per-theme transparency.
+	Mobile: UI renders 20% bigger on touch devices.
 ]]
 
 local _version = "1.6.66"
@@ -233,6 +234,22 @@ pcall(function()
 end)
 
 ----------------------------------------------------------------
+-- Device detection: on mobile the UI is rendered 20% bigger.
+-- WindUI's built-in AutoScale fits the window to the viewport
+-- (clamped 0.3–1.0); on mobile we turn it off, fit it ourselves
+-- and then add the 20% touch boost on top.
+----------------------------------------------------------------
+local function isMobile()
+	local ok, touchEnabled = pcall(function()
+		return game:GetService("UserInputService").TouchEnabled
+	end)
+	return ok and touchEnabled == true
+end
+
+local MOBILE       = isMobile()
+local MOBILE_BOOST = 1.2 -- 20% bigger on touch devices
+
+----------------------------------------------------------------
 -- Window
 ----------------------------------------------------------------
 local Window = WindUI:CreateWindow({
@@ -246,8 +263,30 @@ local Window = WindUI:CreateWindow({
 	MinSize      = Vector2.new(560, 400),
 	MaxSize      = Vector2.new(900, 640),
 	Resizable    = true,
+	AutoScale    = not MOBILE,
 	ToggleKey    = Enum.KeyCode.RightShift,
 })
+
+if MOBILE then
+	task.spawn(function()
+		local vp = nil
+		for _ = 1, 25 do
+			local cam = workspace.CurrentCamera
+			if cam then
+				local ok, v = pcall(function() return cam.ViewportSize end)
+				if ok and v then
+					vp = v
+					break
+				end
+			end
+			task.wait(0.2)
+		end
+		if not vp then return end
+		-- same fit logic WindUI's AutoScale uses, then +20%
+		local fit = math.clamp(math.min(math.min((vp.X - 80) / 600, (vp.Y - 80) / 480), 1), 0.3, 1)
+		Window:SetUIScale(fit * MOBILE_BOOST)
+	end)
+end
 
 VersionTag = Window:Tag({
 	Title  = "v0.0",
