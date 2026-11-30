@@ -4,7 +4,7 @@
 	----------------------------------------------------------------
 	Tabs:
 	  - Home: Discord paragraph (thumbnail + copy link button)
-	  - Settings UI:
+	  - Settings:
 	      * Themes (10 gradient themes, auto-saved)
 	      * Config Manager:
 	          - Export / Delete: select file, refresh, export, delete
@@ -202,20 +202,15 @@ WindUI:SetTheme(currentTheme)
 -- Apply a theme everywhere it matters (theme, tag color)
 ----------------------------------------------------------------
 local VersionTag
+local paintParagraphDark -- forward ref (defined in the Home tab block)
 
-local function applyTheme(name, silent)
+local function applyTheme(name)
 	if not themes[name] then return end
 	currentTheme = name
 	pcall(function() WindUI:SetTheme(name) end)
 	if VersionTag then VersionTag:SetColor(themes[name].TagColor) end
+	if paintParagraphDark then pcall(paintParagraphDark) end
 	saveConfig()
-	if not silent then
-		WindUI:Notify({
-			Title    = "Theme Changed",
-			Content  = "Now using " .. name .. " - saved automatically",
-			Duration = 2,
-		})
-	end
 end
 
 ----------------------------------------------------------------
@@ -247,11 +242,22 @@ local function isMobile()
 end
 
 local MOBILE       = isMobile()
-local MOBILE_BOOST = 1.2 -- 20% bigger on touch devices
+local MOBILE_BOOST = 1.1 -- 10% bigger on touch devices
 
 ----------------------------------------------------------------
 -- Window
 ----------------------------------------------------------------
+-- Open button (shown when the window is closed so it can be re-opened).
+-- PC only: by default it is a mobile-only feature, OnlyMobile = false
+-- flips WindUI's IsPC so it shows on PC too.
+local openButtonConfig
+if not MOBILE then
+	openButtonConfig = {
+		Icon       = "rbxassetid://77943358361564",
+		OnlyMobile = false,
+	}
+end
+
 local Window = WindUI:CreateWindow({
 	Title        = "RatHubX",
 	Author       = "by Ratkinator",
@@ -265,6 +271,7 @@ local Window = WindUI:CreateWindow({
 	Resizable    = true,
 	AutoScale    = not MOBILE,
 	ToggleKey    = Enum.KeyCode.RightShift,
+	OpenButton   = openButtonConfig,
 })
 
 if MOBILE then
@@ -309,20 +316,76 @@ Home:Paragraph({
 			Title    = "Copy Discord Link",
 			Callback = function()
 				setclipboard("discord.gg/DBt4T8xvrC")
-				WindUI:Notify({
-					Title    = "Link Copied",
-					Content  = "Discord invite copied to clipboard!",
-					Duration = 2.5,
-				})
 			end,
 		},
 	},
 })
 
 ----------------------------------------------------------------
--- Settings UI tab
+-- Paint the Discord paragraph's container with the dark element
+-- color (same solid color the feature rows use), matching the
+-- boxed sections. Paragraphs are not theme-painted in this
+-- build, so we set it directly and re-apply on theme changes.
 ----------------------------------------------------------------
-local Settings = Window:Tab({ Title = "Settings UI", Icon = "lucide:settings" })
+local paraRow = nil -- cached reference to the paragraph row's frame
+
+paintParagraphDark = function()
+	-- fast path: reuse the cached row (two property sets, no tree walk)
+	if paraRow and paraRow.Parent then
+		paraRow.ImageColor3       = themes[currentTheme].ElementBackground
+		paraRow.ImageTransparency = 0
+		return true
+	end
+	paraRow = nil
+	-- rescan (first run, or after WindUI rebuilt the tab content)
+	local label = nil
+	local function findLabel(node)
+		if label then return end
+		for _, c in ipairs(node:GetChildren()) do
+			if c:IsA("TextLabel") and c.Text == "Join Our Discord" then
+				label = c
+				return
+			end
+			if c:GetChildren() then findLabel(c) end
+		end
+	end
+	local roots = {}
+	local ok, hui = pcall(gethui)
+	if ok and hui then
+		if typeof(hui) == "table" then
+			for _, r in pairs(hui) do table.insert(roots, r) end
+		else
+			table.insert(roots, hui)
+		end
+	end
+	table.insert(roots, game:GetService("CoreGui"))
+	for _, r in ipairs(roots) do
+		findLabel(r)
+		if label then break end
+	end
+	if not label then return false end
+	local row = label.Parent
+	while row and not row:IsA("ImageButton") do row = row.Parent end
+	if not row then return false end
+	paraRow = row
+	row.ImageColor3        = themes[currentTheme].ElementBackground
+	row.ImageTransparency  = 0
+	return true
+end
+
+-- keep the paint: re-apply every second, so a tab-switch rebuild
+-- (or a theme change) gets the dark container back within a second
+task.spawn(function()
+	while true do
+		pcall(paintParagraphDark)
+		task.wait(1)
+	end
+end)
+
+----------------------------------------------------------------
+-- Settings tab
+----------------------------------------------------------------
+local Settings = Window:Tab({ Title = "Settings", Icon = "lucide:settings" })
 
 ----------------------------------------------------------------
 -- Themes section
@@ -382,11 +445,6 @@ end
 
 local function requireFile(sel)
 	if not sel or sel == NO_FILES then
-		WindUI:Notify({
-			Title    = "No Config Selected",
-			Content  = "Select a config file first (or click Refresh List if you just made one).",
-			Duration = 3,
-		})
 		return nil
 	end
 	return CONFIG_DIR .. sel .. ".json"
@@ -421,11 +479,6 @@ ExportDel:Button({
 	Desc     = "Re-scan the config folder",
 	Callback = function()
 		refreshConfigList()
-		WindUI:Notify({
-			Title    = "List Refreshed",
-			Content  = "# config files in " .. CONFIG_DIR,
-			Duration = 2,
-		})
 	end,
 })
 
@@ -437,27 +490,13 @@ ExportDel:Button({
 		if not path then return end
 		local ok, raw = pcall(readfile, path)
 		if not ok then
-			WindUI:Notify({
-				Title    = "Export Failed",
-				Content  = "Could not read " .. exportSelected .. ".json",
-				Duration = 3,
-			})
+			print("[RatHubX] export failed: could not read " .. exportSelected .. ".json")
 			return
 		end
 		pcall(function() makefolder(EXPORT_DIR) end)
 		local wOk, wErr = pcall(writefile, EXPORT_DIR .. exportSelected .. ".json", raw)
-		if wOk then
-			WindUI:Notify({
-				Title    = "Exported",
-				Content  = exportSelected .. ".json saved to " .. EXPORT_DIR,
-				Duration = 3,
-			})
-		else
-			WindUI:Notify({
-				Title    = "Export Failed",
-				Content  = tostring(wErr),
-				Duration = 3,
-			})
+		if not wOk then
+			print("[RatHubX] export failed:", wErr)
 		end
 	end,
 })
@@ -473,17 +512,8 @@ ExportDel:Button({
 			exportSelected = nil
 			setSelected = nil
 			refreshConfigList()
-			WindUI:Notify({
-				Title    = "Deleted",
-				Content  = exportSelected == NO_FILES and "Config file removed" or path,
-				Duration = 3,
-			})
 		else
-			WindUI:Notify({
-				Title    = "Delete Failed",
-				Content  = tostring(err),
-				Duration = 3,
-			})
+			print("[RatHubX] delete failed:", err)
 		end
 	end,
 })
@@ -526,49 +556,28 @@ Import:Button({
 	Callback = function()
 		local name = importFileName:match("^[%w%_%-]+$")
 		if not name then
-			WindUI:Notify({
-				Title    = "Invalid Name",
-				Content  = "File name must use only letters, numbers, - or _",
-				Duration = 3,
-			})
+			print("[RatHubX] import failed: invalid file name")
 			return
 		end
 		if importJsonText == "" then
-			WindUI:Notify({
-				Title    = "No Data",
-				Content  = "Paste some JSON config data first",
-				Duration = 3,
-			})
+			print("[RatHubX] import failed: no data pasted")
 			return
 		end
 		local ok, err = pcall(function()
 			CFG_JSON:JSONDecode(importJsonText)
 		end)
 		if not ok then
-			WindUI:Notify({
-				Title    = "Invalid JSON",
-				Content  = "The pasted data is not valid JSON: " .. tostring(err):sub(1, 80),
-				Duration = 4,
-			})
+			print("[RatHubX] import failed: invalid JSON: ", tostring(err):sub(1, 80))
 			return
 		end
 		local wOk, wErr = pcall(function()
 			makefolder(CONFIG_DIR)
 			writefile(CONFIG_DIR .. name .. ".json", importJsonText)
 		end)
-		if wOk then
-			refreshConfigList()
-			WindUI:Notify({
-				Title    = "Imported",
-				Content  = name .. ".json saved to " .. CONFIG_DIR,
-				Duration = 3,
-			})
+		if not wOk then
+			print("[RatHubX] import failed:", wErr)
 		else
-			WindUI:Notify({
-				Title    = "Import Failed",
-				Content  = tostring(wErr),
-				Duration = 3,
-			})
+			refreshConfigList()
 		end
 	end,
 })
@@ -602,11 +611,6 @@ SetCfg:Button({
 	Desc     = "Re-scan the config folder",
 	Callback = function()
 		refreshConfigList()
-		WindUI:Notify({
-			Title    = "List Refreshed",
-			Content  = "Config file list updated",
-			Duration = 2,
-		})
 	end,
 })
 
@@ -618,27 +622,19 @@ SetCfg:Button({
 		if not path then return end
 		local ok, raw = pcall(readfile, path)
 		if not ok then
-			WindUI:Notify({
-				Title    = "Set Config Failed",
-				Content  = "Could not read " .. (setSelected or "?") .. ".json",
-				Duration = 3,
-			})
+			print("[RatHubX] set config failed: could not read " .. (setSelected or "?") .. ".json")
 			return
 		end
 		local ok2, parsed = pcall(function()
 			return CFG_JSON:JSONDecode(raw)
 		end)
 		if not ok2 or type(parsed) ~= "table" then
-			WindUI:Notify({
-				Title    = "Set Config Failed",
-				Content  = "Selected file is not a valid config (JSON)",
-				Duration = 3,
-			})
+			print("[RatHubX] set config failed: " .. (setSelected or "?") .. ".json is not valid JSON")
 			return
 		end
 		local applied = {}
 		if type(parsed.Theme) == "string" and themes[parsed.Theme] then
-			applyTheme(parsed.Theme, true)
+			applyTheme(parsed.Theme)
 			table.insert(applied, "Theme = " .. parsed.Theme)
 		end
 		-- merge any other keys into the active config file
@@ -649,11 +645,7 @@ SetCfg:Button({
 		if #applied == 0 then
 			table.insert(applied, "saved to " .. CFG_FILE)
 		end
-		WindUI:Notify({
-			Title    = "Config Applied",
-			Content  = setSelected .. ".json -> " .. table.concat(applied, ", "),
-			Duration = 3,
-		})
+		print("[RatHubX] config applied: " .. (setSelected or "?") .. ".json -> " .. table.concat(applied, ", "))
 	end,
 })
 
@@ -688,11 +680,6 @@ end
 local function requireSaveName()
 	local name = saveCfgName:match("^[%w%_%-]+$")
 	if not name then
-		WindUI:Notify({
-			Title    = "Invalid Name",
-			Content  = "Config name must use only letters, numbers, - or _",
-			Duration = 3,
-		})
 		return nil
 	end
 	return name
@@ -710,17 +697,8 @@ SaveCfg:Button({
 		end)
 		if ok then
 			refreshConfigList()
-			WindUI:Notify({
-				Title    = "Config Saved",
-				Content  = name .. ".json saved to " .. CONFIG_DIR,
-				Duration = 3,
-			})
 		else
-			WindUI:Notify({
-				Title    = "Save Failed",
-				Content  = tostring(err),
-				Duration = 3,
-			})
+			print("[RatHubX] save config failed:", err)
 		end
 	end,
 })
@@ -731,32 +709,20 @@ SaveCfg:Button({
 	Callback = function()
 		local name = saveCfgName:match("^[%w%_%-]+$")
 		if not name then
-			WindUI:Notify({
-				Title    = "Invalid Name",
-				Content  = "Enter a valid config name first",
-				Duration = 3,
-			})
+			print("[RatHubX] edit failed: enter a valid config name first")
 			return
 		end
 		local path = CONFIG_DIR .. name .. ".json"
 		local ok, raw = pcall(readfile, path)
 		if not ok then
-			WindUI:Notify({
-				Title    = "Edit Failed",
-				Content  = "No config file named " .. name .. ".json",
-				Duration = 3,
-			})
+			print("[RatHubX] edit failed: no config file named " .. name .. ".json")
 			return
 		end
 		local ok2, parsed = pcall(function()
 			return CFG_JSON:JSONDecode(raw)
 		end)
 		if not ok2 then
-			WindUI:Notify({
-				Title    = "Edit Failed",
-				Content  = name .. ".json is not valid JSON",
-				Duration = 3,
-			})
+			print("[RatHubX] edit failed: " .. name .. ".json is not valid JSON")
 			return
 		end
 		-- pretty-print for editing, load into the Import textarea + name box
@@ -765,11 +731,7 @@ SaveCfg:Button({
 		importNameInput:Set(name)
 		importJsonText = pretty
 		importFileName = name
-		WindUI:Notify({
-			Title    = "Loaded For Editing",
-			Content  = name .. ".json loaded into the Import box",
-			Duration = 3,
-		})
+		print("[RatHubX] " .. name .. ".json loaded into the Import box")
 	end,
 })
 
@@ -779,28 +741,15 @@ SaveCfg:Button({
 	Callback = function()
 		local name = saveCfgName:match("^[%w%_%-]+$")
 		if not name then
-			WindUI:Notify({
-				Title    = "Invalid Name",
-				Content  = "Enter a valid config name first",
-				Duration = 3,
-			})
+			print("[RatHubX] delete failed: enter a valid config name first")
 			return
 		end
 		local path = CONFIG_DIR .. name .. ".json"
 		local ok, err = pcall(delfile, path)
 		if ok then
 			refreshConfigList()
-			WindUI:Notify({
-				Title    = "Deleted",
-				Content  = name .. ".json removed",
-				Duration = 3,
-			})
 		else
-			WindUI:Notify({
-				Title    = "Delete Failed",
-				Content  = tostring(err),
-				Duration = 3,
-			})
+			print("[RatHubX] delete failed:", err)
 		end
 	end,
 })
@@ -810,9 +759,3 @@ SaveCfg:Button({
 ----------------------------------------------------------------
 Home:Select()
 saveConfig() -- make sure the config file exists even on first run
-
-WindUI:Notify({
-	Title    = "RatHubX",
-	Content  = "Loaded by Ratkinator - have a nice one!",
-	Duration = 4,
-})
